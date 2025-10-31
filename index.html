@@ -2369,7 +2369,14 @@
         }
         
         function closeStudentModal() {
-            document.getElementById('studentModal').style.display = 'none';
+            const modal = document.getElementById('studentModal');
+            modal.style.display = 'none';
+            
+            // Nettoyer le contenu pour éviter les problèmes
+            document.getElementById('studentModalContent').innerHTML = '';
+            
+            // Réinitialiser l'élève stocké
+            window.currentStudentForPayment = null;
         }
         
         function openPaymentForm(matricule, className) {
