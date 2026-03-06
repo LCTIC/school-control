@@ -9,7 +9,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
     <style>
         * {
@@ -849,6 +849,12 @@
             display: flex;
             align-items: center;
             justify-content: center;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+        }
+        
+        .close-modal:active {
+            background: #f0f0f0;
         }
         
         .modal-body {
@@ -1064,8 +1070,11 @@
                         <button class="btn" onclick="toggleScanner()" style="flex: 1; min-width: 200px;">
                             <span id="scannerBtnText">📸 Activer le Scanner</span>
                         </button>
-                        <button class="btn" onclick="exportUpdatedExcel()" style="flex: 1; min-width: 200px; background: #28a745;">
-                            💾 Télécharger Excel mis à jour (<span id="paymentCount">0</span>)
+                        <button class="btn" onclick="showAddStudentForm()" style="flex: 1; min-width: 200px; background: #28a745;">
+                            ➕ Ajouter un élève
+                        </button>
+                        <button class="btn" onclick="exportUpdatedExcel()" style="flex: 1; min-width: 200px; background: #ffc107; color: #333;">
+                            💾 Télécharger Excel (<span id="paymentCount">0</span>)
                         </button>
                     </div>
                     
@@ -1140,7 +1149,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h3>👤 Fiche Élève</h3>
-                <button class="close-modal" onclick="closeStudentModal()">×</button>
+                <button class="close-modal" id="closeModalBtn" type="button">×</button>
             </div>
             <div class="modal-body" id="studentModalContent"></div>
         </div>
@@ -1158,6 +1167,7 @@
         let isScannerActive = false;
         let newPayments = [];
         let singleCardCounter = 1;
+        let monthsNotToPay = {}; // Pour stocker les mois à ne pas payer par élève
         
         const MONTHS = ['Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février', 'Mars', 'Avril', 'Mai'];
         
@@ -2286,6 +2296,10 @@
                 className: className
             };
             
+            // Récupérer les mois à ne pas payer pour cet élève
+            const studentKey = `${className}_${student.matricule}`;
+            const excludedMonths = monthsNotToPay[studentKey] || [];
+            
             const content = `
                 <div class="student-profile">
                     <div class="student-header">
@@ -2333,21 +2347,29 @@
                         ${MONTHS.map(month => {
                             const paiement = student.paiements[month] || {paye: 0, reste: 0};
                             const isPaid = paiement.paye > 0;
+                            const isExcluded = excludedMonths.includes(month);
                             return `
-                                <div class="payment-month ${isPaid ? 'paid' : ''}">
+                                <div class="payment-month ${isPaid ? 'paid' : ''} ${isExcluded ? 'excluded' : ''}" 
+                                     style="${isExcluded ? 'background: #e0e0e0; opacity: 0.6;' : ''}">
                                     <div class="payment-month-name">${month}</div>
-                                    <div class="payment-amount">${formatMoney(paiement.paye)}</div>
-                                    ${paiement.reste > 0 ? `<small style="color: #dc3545;">Reste: ${formatMoney(paiement.reste)}</small>` : ''}
+                                    ${isExcluded ? 
+                                        '<div style="font-size: 0.9em; color: #666;">Non concerné</div>' :
+                                        `<div class="payment-amount">${formatMoney(paiement.paye)}</div>
+                                         ${paiement.reste > 0 ? `<small style="color: #dc3545;">Reste: ${formatMoney(paiement.reste)}</small>` : ''}`
+                                    }
                                 </div>
                             `;
                         }).join('')}
                     </div>
                     
                     <div style="margin-top: 30px; display: flex; gap: 10px; flex-wrap: wrap;">
-                        <button class="btn" onclick="openPaymentFormForCurrentStudent()" style="flex: 1; min-width: 200px;">
+                        <button class="btn" onclick="openPaymentFormForCurrentStudent()" style="flex: 1; min-width: 200px;" type="button">
                             💰 Enregistrer un paiement
                         </button>
-                        <button class="btn" onclick="closeStudentModal()" style="flex: 1; min-width: 200px; background: #6c757d;">
+                        <button class="btn" onclick="configureExcludedMonths('${student.matricule}', '${className}')" style="flex: 1; min-width: 200px; background: #ff9800;" type="button">
+                            ⚙️ Mois à exclure
+                        </button>
+                        <button class="btn" onclick="closeStudentModal()" style="flex: 1; min-width: 200px; background: #6c757d;" type="button">
                             Fermer
                         </button>
                     </div>
@@ -2361,10 +2383,14 @@
         function openPaymentFormForCurrentStudent() {
             if (!window.currentStudentForPayment) {
                 alert('Erreur: Aucun élève sélectionné');
+                console.error('currentStudentForPayment est null');
                 return;
             }
             
             const { student, className } = window.currentStudentForPayment;
+            console.log('openPaymentFormForCurrentStudent:', student.nom, student.matricule, className);
+            
+            // Appeler avec les bons paramètres
             openPaymentForm(student.matricule, className);
         }
         
@@ -2377,14 +2403,48 @@
             
             // Réinitialiser l'élève stocké
             window.currentStudentForPayment = null;
+            
+            console.log('Modal fermé');
         }
         
+        // Gérer le clic sur le bouton de fermeture
+        document.addEventListener('DOMContentLoaded', function() {
+            const closeBtn = document.getElementById('closeModalBtn');
+            if (closeBtn) {
+                // Ajouter les deux types d'événements pour mobile et desktop
+                closeBtn.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    console.log('Clic sur bouton fermeture');
+                    closeStudentModal();
+                });
+                
+                closeBtn.addEventListener('touchend', function(e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    console.log('Touch sur bouton fermeture');
+                    closeStudentModal();
+                });
+            }
+        });
+        
         function openPaymentForm(matricule, className) {
-            const student = paymentData[className].students.find(s => s.matricule === matricule);
-            if (!student) {
-                alert('Élève non trouvé');
+            // Vérifier que les paramètres sont valides
+            if (!matricule || !className) {
+                alert('Erreur: Informations élève manquantes');
+                console.error('openPaymentForm appelé avec:', {matricule, className});
                 return;
             }
+            
+            // Chercher l'élève dans les données
+            const student = paymentData[className]?.students.find(s => s.matricule === matricule);
+            if (!student) {
+                alert('Élève non trouvé');
+                console.error('Élève non trouvé:', {matricule, className});
+                return;
+            }
+            
+            console.log('Ouverture formulaire paiement pour:', student.nom, matricule, className);
             
             const formHtml = `
                 <div style="padding: 20px;">
@@ -2421,10 +2481,10 @@
                     </div>
                     
                     <div style="display: flex; gap: 10px; margin-top: 20px;">
-                        <button class="btn" onclick="savePayment('${matricule}', '${className}')" style="flex: 1;">
+                        <button class="btn" onclick="savePaymentForStudent('${matricule}', '${className}')" style="flex: 1;" type="button">
                             ✅ Enregistrer
                         </button>
-                        <button class="btn" onclick="closeStudentModal()" style="flex: 1; background: #6c757d;">
+                        <button class="btn" onclick="closeStudentModal()" style="flex: 1; background: #6c757d;" type="button">
                             Annuler
                         </button>
                     </div>
@@ -2435,7 +2495,9 @@
             document.getElementById('studentModal').style.display = 'block';
         }
         
-        function savePayment(matricule, className) {
+        function savePaymentForStudent(matricule, className) {
+            console.log('savePaymentForStudent appelé avec:', {matricule, className});
+            
             const month = document.getElementById('paymentMonth').value;
             const amount = parseFloat(document.getElementById('paymentAmount').value);
             const date = document.getElementById('paymentDate').value;
@@ -2446,21 +2508,16 @@
                 return;
             }
             
-            // Utiliser l'élève stocké dans currentStudentForPayment
-            let student = null;
-            if (window.currentStudentForPayment && 
-                window.currentStudentForPayment.student.matricule === matricule &&
-                window.currentStudentForPayment.className === className) {
-                // Récupérer directement depuis paymentData pour avoir la référence à jour
-                student = paymentData[className].students.find(s => s.matricule === matricule);
-            } else {
-                student = paymentData[className].students.find(s => s.matricule === matricule);
-            }
+            // Trouver l'élève avec les paramètres passés
+            const student = paymentData[className]?.students.find(s => s.matricule === matricule);
             
             if (!student) {
-                alert('Erreur: Élève non trouvé');
+                alert('Erreur: Élève non trouvé dans ' + className);
+                console.error('Élève non trouvé:', {matricule, className, paymentData});
                 return;
             }
+            
+            console.log('Paiement pour:', student.nom);
             
             // Mettre à jour les paiements
             if (!student.paiements[month]) {
@@ -2471,7 +2528,7 @@
             student.paiements[month].paye += amount;
             student.total.paye += amount;
             
-            // Enregistrer dans l'historique des nouveaux paiements
+            // Enregistrer dans l'historique
             newPayments.push({
                 date: date,
                 matricule: matricule,
@@ -2483,7 +2540,7 @@
                 timestamp: new Date().toISOString()
             });
             
-            // Sauvegarder dans localStorage
+            // Sauvegarder
             try {
                 localStorage.setItem('newPayments', JSON.stringify(newPayments));
                 localStorage.setItem('paymentData', JSON.stringify(paymentData));
@@ -2492,7 +2549,7 @@
                 console.error('Erreur sauvegarde:', e);
             }
             
-            // Afficher confirmation
+            // Confirmation
             alert(`✅ Paiement enregistré avec succès !\n\n${student.nom}\nMontant: ${formatMoney(amount)}\nMois: ${month}\n\nAncien total du mois: ${formatMoney(oldAmount)}\nNouveau total du mois: ${formatMoney(student.paiements[month].paye)}\n\nTotal général: ${formatMoney(student.total.paye)}`);
             
             // Mettre à jour l'affichage
@@ -2501,7 +2558,7 @@
                 showClassData(className);
             }
             
-            // Réafficher la fiche élève mise à jour avec les bonnes données
+            // Réafficher la fiche avec les bonnes données
             displayStudentProfile(student, className);
         }
         
@@ -2537,22 +2594,27 @@
             for (const className in paymentData) {
                 const classData = paymentData[className];
                 
-                // Créer les en-têtes
-                const headers = ['N°', 'Nom et prénoms élèves', 'contact', 'matricule'];
-                MONTHS.forEach(month => {
-                    headers.push(month, '');
-                });
-                headers.push('TOTAL', '');
+                // Récupérer le nom complet de la feuille (ex: "LISTE DES INSCRITS 3EME")
+                const sheetName = classData.fullName || className;
                 
-                const subHeaders = ['', '', '', ''];
+                // Créer les en-têtes sur 2 lignes comme l'original
+                const row1 = ['N°', 'Nom et prénoms élèves', 'contact', 'matricule'];
+                const row2 = ['', '', '', ''];
+                
+                // Ajouter les colonnes de mois
                 MONTHS.forEach(month => {
-                    subHeaders.push('payé', 'reste');
+                    row1.push(month, '');  // Le mois sur la première ligne, vide sur la deuxième
+                    row2.push('payé', 'reste');  // "payé" et "reste" sur la deuxième ligne
                 });
-                subHeaders.push('payé', 'reste');
+                
+                // Ajouter la colonne TOTAL
+                row1.push('TOTAL', '');
+                row2.push('payé', 'reste');
                 
                 // Créer les données
-                const data = [headers, subHeaders];
+                const data = [row1, row2];
                 
+                // Ajouter les données des étudiants
                 classData.students.forEach((student, index) => {
                     const row = [
                         index + 1,
@@ -2561,18 +2623,42 @@
                         student.matricule
                     ];
                     
+                    // Ajouter les paiements par mois
                     MONTHS.forEach(month => {
                         const paiement = student.paiements[month] || {paye: 0, reste: 0};
-                        row.push(paiement.paye, paiement.reste);
+                        row.push(paiement.paye || 0, paiement.reste || 0);
                     });
                     
-                    row.push(student.total.paye, student.total.reste);
+                    // Ajouter le total
+                    row.push(student.total.paye || 0, student.total.reste || 0);
                     data.push(row);
                 });
                 
                 // Créer la feuille
                 const ws = XLSX.utils.aoa_to_sheet(data);
-                XLSX.utils.book_append_sheet(wb, ws, classData.fullName);
+                
+                // Fusionner les cellules de la première ligne pour les mois
+                const merges = [];
+                let colIndex = 4; // Commence après N°, Nom, Contact, Matricule
+                
+                MONTHS.forEach(() => {
+                    merges.push({
+                        s: {r: 0, c: colIndex},  // start row, start col
+                        e: {r: 0, c: colIndex + 1}  // end row, end col
+                    });
+                    colIndex += 2;
+                });
+                
+                // Fusionner pour TOTAL
+                merges.push({
+                    s: {r: 0, c: colIndex},
+                    e: {r: 0, c: colIndex + 1}
+                });
+                
+                ws['!merges'] = merges;
+                
+                // Ajouter la feuille au classeur
+                XLSX.utils.book_append_sheet(wb, ws, sheetName);
             }
             
             // Ajouter une feuille avec l'historique des nouveaux paiements
@@ -2597,19 +2683,227 @@
             const date = new Date().toISOString().split('T')[0];
             XLSX.writeFile(wb, `paiements_mis_a_jour_${date}.xlsx`);
             
-            alert(`✅ Fichier Excel exporté avec succès !\n\n${newPayments.length} nouveaux paiements enregistrés`);
+            alert(`✅ Fichier Excel exporté avec succès !\n\n${newPayments.length} nouveaux paiements enregistrés\n\nFichier: paiements_mis_a_jour_${date}.xlsx`);
         }
         
         // Charger les paiements au démarrage
         loadNewPayments();
         
-        // Fermer modal en cliquant en dehors
-        window.onclick = function(event) {
-            const modal = document.getElementById('studentModal');
-            if (event.target === modal) {
+        // ========== AJOUTER UN ÉLÈVE ==========
+        function showAddStudentForm() {
+            const classes = Object.keys(paymentData);
+            if (classes.length === 0) {
+                alert('Veuillez d\'abord charger un fichier Excel');
+                return;
+            }
+            
+            const formHtml = `
+                <div style="padding: 20px;">
+                    <h3 style="color: #667eea; margin-bottom: 20px;">➕ Ajouter un nouvel élève</h3>
+                    
+                    <div class="config-group">
+                        <label for="newStudentClass">Classe :</label>
+                        <select id="newStudentClass" style="width: 100%; padding: 12px; border: 2px solid #e0e0e0; border-radius: 8px;">
+                            ${classes.map(c => `<option value="${c}">${c}</option>`).join('')}
+                        </select>
+                    </div>
+                    
+                    <div class="config-group">
+                        <label for="newStudentNom">Nom et Prénoms :</label>
+                        <input type="text" id="newStudentNom" placeholder="Ex: DUPONT Jean" 
+                               style="width: 100%; padding: 12px; border: 2px solid #e0e0e0; border-radius: 8px;">
+                    </div>
+                    
+                    <div class="config-group">
+                        <label for="newStudentContact">Contact :</label>
+                        <input type="text" id="newStudentContact" placeholder="Ex: 0612345678" 
+                               style="width: 100%; padding: 12px; border: 2px solid #e0e0e0; border-radius: 8px;">
+                    </div>
+                    
+                    <div class="config-group">
+                        <label for="newStudentMatricule">Matricule (optionnel, auto-généré si vide) :</label>
+                        <input type="text" id="newStudentMatricule" placeholder="Ex: ETU0123" 
+                               style="width: 100%; padding: 12px; border: 2px solid #e0e0e0; border-radius: 8px;">
+                    </div>
+                    
+                    <div style="display: flex; gap: 10px; margin-top: 20px;">
+                        <button class="btn" onclick="addNewStudent()" style="flex: 1;" type="button">
+                            ✅ Ajouter l'élève
+                        </button>
+                        <button class="btn" onclick="closeStudentModal()" style="flex: 1; background: #6c757d;" type="button">
+                            Annuler
+                        </button>
+                    </div>
+                </div>
+            `;
+            
+            document.getElementById('studentModalContent').innerHTML = formHtml;
+            document.getElementById('studentModal').style.display = 'block';
+        }
+        
+        function addNewStudent() {
+            const className = document.getElementById('newStudentClass').value;
+            const nom = document.getElementById('newStudentNom').value.trim();
+            const contact = document.getElementById('newStudentContact').value.trim();
+            let matricule = document.getElementById('newStudentMatricule').value.trim();
+            
+            if (!nom) {
+                alert('Veuillez entrer le nom de l\'élève');
+                return;
+            }
+            
+            // Générer un matricule si vide
+            if (!matricule) {
+                const classData = paymentData[className];
+                const maxNumber = classData.students.length + 1;
+                matricule = `ETU${String(maxNumber).padStart(4, '0')}`;
+            }
+            
+            // Vérifier que le matricule n'existe pas déjà
+            const exists = paymentData[className].students.some(s => s.matricule === matricule);
+            if (exists) {
+                alert('Ce matricule existe déjà. Veuillez en choisir un autre.');
+                return;
+            }
+            
+            // Créer le nouvel élève
+            const newStudent = {
+                nom: nom,
+                contact: contact,
+                matricule: matricule,
+                paiements: {},
+                total: {
+                    paye: 0,
+                    reste: 0
+                }
+            };
+            
+            // Initialiser les paiements pour tous les mois
+            MONTHS.forEach(month => {
+                newStudent.paiements[month] = {paye: 0, reste: 0};
+            });
+            
+            // Ajouter à la classe
+            paymentData[className].students.push(newStudent);
+            
+            // Sauvegarder
+            try {
+                localStorage.setItem('paymentData', JSON.stringify(paymentData));
+            } catch (e) {
+                console.error('Erreur sauvegarde:', e);
+            }
+            
+            // Confirmation
+            alert(`✅ Élève ajouté avec succès !\n\nNom: ${nom}\nMatricule: ${matricule}\nClasse: ${className}`);
+            
+            // Mettre à jour l'affichage
+            displayClassSummary();
+            showClassData(className);
+            
+            // Fermer le modal
+            closeStudentModal();
+        }
+        
+        // ========== CONFIGURER MOIS EXCLUS ==========
+        function configureExcludedMonths(matricule, className) {
+            const studentKey = `${className}_${matricule}`;
+            const currentExcluded = monthsNotToPay[studentKey] || [];
+            
+            const formHtml = `
+                <div style="padding: 20px;">
+                    <h3 style="color: #667eea; margin-bottom: 20px;">⚙️ Mois à ne pas payer</h3>
+                    <p style="margin-bottom: 15px; color: #666;">
+                        Sélectionnez les mois que cet élève ne doit PAS payer (ils seront grisés)
+                    </p>
+                    
+                    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 20px 0;">
+                        ${MONTHS.map(month => `
+                            <label style="display: flex; align-items: center; gap: 10px; padding: 10px; background: #f8f9fa; border-radius: 8px; cursor: pointer;">
+                                <input type="checkbox" id="exclude_${month}" value="${month}" 
+                                       ${currentExcluded.includes(month) ? 'checked' : ''}
+                                       style="width: 20px; height: 20px; cursor: pointer;">
+                                <span style="font-weight: 500;">${month}</span>
+                            </label>
+                        `).join('')}
+                    </div>
+                    
+                    <div style="display: flex; gap: 10px; margin-top: 20px;">
+                        <button class="btn" onclick="saveExcludedMonths('${matricule}', '${className}')" style="flex: 1;" type="button">
+                            ✅ Sauvegarder
+                        </button>
+                        <button class="btn" onclick="closeStudentModal()" style="flex: 1; background: #6c757d;" type="button">
+                            Annuler
+                        </button>
+                    </div>
+                </div>
+            `;
+            
+            document.getElementById('studentModalContent').innerHTML = formHtml;
+            document.getElementById('studentModal').style.display = 'block';
+        }
+        
+        function saveExcludedMonths(matricule, className) {
+            const studentKey = `${className}_${matricule}`;
+            const excluded = [];
+            
+            MONTHS.forEach(month => {
+                const checkbox = document.getElementById(`exclude_${month}`);
+                if (checkbox && checkbox.checked) {
+                    excluded.push(month);
+                }
+            });
+            
+            monthsNotToPay[studentKey] = excluded;
+            
+            // Sauvegarder dans localStorage
+            try {
+                localStorage.setItem('monthsNotToPay', JSON.stringify(monthsNotToPay));
+            } catch (e) {
+                console.error('Erreur sauvegarde:', e);
+            }
+            
+            alert(`✅ Configuration sauvegardée !\n\nMois exclus: ${excluded.length > 0 ? excluded.join(', ') : 'Aucun'}`);
+            
+            // Réafficher la fiche de l'élève
+            const student = paymentData[className].students.find(s => s.matricule === matricule);
+            if (student) {
+                displayStudentProfile(student, className);
+            } else {
                 closeStudentModal();
             }
         }
+        
+        function loadExcludedMonths() {
+            try {
+                const saved = localStorage.getItem('monthsNotToPay');
+                if (saved) {
+                    monthsNotToPay = JSON.parse(saved);
+                }
+            } catch (e) {
+                console.error('Erreur chargement mois exclus:', e);
+            }
+        }
+        
+        // Charger les mois exclus au démarrage
+        loadExcludedMonths();
+        
+        // Fermer modal en cliquant en dehors
+        window.addEventListener('click', function(event) {
+            const modal = document.getElementById('studentModal');
+            if (event.target === modal) {
+                console.log('Clic en dehors du modal');
+                closeStudentModal();
+            }
+        });
+        
+        // Fermer modal avec toucher (pour mobile)
+        window.addEventListener('touchend', function(event) {
+            const modal = document.getElementById('studentModal');
+            if (event.target === modal) {
+                console.log('Touch en dehors du modal');
+                closeStudentModal();
+            }
+        });
     </script>
 </body>
 </html>
